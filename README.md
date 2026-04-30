@@ -19,6 +19,7 @@
 - [프로젝트 소개](#-프로젝트-소개)
 - [주요 기능](#-주요-기능)
 - [기술 스택](#-기술-스택)
+- [시스템 아키텍처](#-시스템-아키텍처)
 - [프로젝트 구조](#-프로젝트-구조)
 - [시작하기](#-시작하기)
 - [배포 가이드](#-배포-가이드)
@@ -89,6 +90,19 @@
 | Nginx | 웹 서버 / 리버스 프록시 |
 | AWS S3 | 이미지/파일 스토리지 |
 | Prometheus + Grafana | 모니터링 |
+
+---
+
+## 🧩 시스템 아키텍처
+아래 아키텍처 다이어그램은 CONY 서비스의 주요 흐름과 인프라 구성을 보여줍니다.
+
+- React Native 모바일 앱이 REST API로 백엔드에 접근합니다.
+- Nginx가 리버스 프록시로 요청을 분배하고, Manage/Payment/FastAPI AI 서버를 Docker Compose로 실행합니다.
+- MySQL은 메인 데이터베이스, Redis는 세션 및 캐시, ChromaDB는 벡터 검색을 담당합니다.
+- AWS S3는 이미지 저장소, Firebase는 푸시 알림을 제공합니다.
+- GitLab 개발 푸시 시 Jenkins가 AWS EC2에서 Docker Build & Run으로 배포를 수행합니다.
+
+![CONY 시스템 아키텍처](./docs/architecture.png)
 
 ---
 
