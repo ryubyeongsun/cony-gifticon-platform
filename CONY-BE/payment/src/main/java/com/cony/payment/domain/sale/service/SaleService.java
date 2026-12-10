@@ -147,13 +147,28 @@ public class SaleService {
                     pageable.getPageNumber(), pageable.getPageSize(), sort);
         }
 
-        // DB 쿼리 실행 (Specification 활용 - 상태, 브랜드ID, 판매자ID 등)
+        // 검색어/카테고리/브랜드명은 Manage 응답을 받은 뒤 필터링하므로
+        // 해당 조건 또는 거리순(좌표 포함)에서는 전체 후보를 조회해야 정확한 결과 페이지를 만들 수 있다.
         Specification<Sale> spec = SaleSpecification.search(condition);
-        Page<Sale> salePage = saleRepository.findAll(spec, pageable);
-        List<Sale> sales = salePage.getContent();
+        boolean needsMemoryFiltering = hasMemoryFilters(condition);
+        boolean needsGlobalDistanceSort = condition.getSort() == SaleSort.DISTANCE
+                && hasValidCoordinates(condition);
+
+        List<Sale> sales;
+        long dbTotalElements = 0;
+        if (needsMemoryFiltering || needsGlobalDistanceSort) {
+            // 유지 가능한 DB 정렬 조건을 적용한 전체 후보 조회. 필터/거리 정렬 후 메모리에서 페이지를 자른다.
+            sales = saleRepository.findAll(spec, pageable.getSort());
+            dbTotalElements = sales.size();
+        } else {
+            // 필터가 없는 일반 검색은 기존 DB 페이지네이션을 유지한다.
+            Page<Sale> salePage = saleRepository.findAll(spec, pageable);
+            sales = salePage.getContent();
+            dbTotalElements = salePage.getTotalElements();
+        }
 
         if (sales.isEmpty()) {
-            return new PageImpl<>(Collections.emptyList(), pageable, 0);
+            return new PageImpl<>(Collections.emptyList(), pageable, dbTotalElements);
         }
 
         // --- 여기서부터는 DTO 변환 및 추가 정보 매핑 ---
@@ -183,12 +198,37 @@ public class SaleService {
             dtoList = applyDistanceSorting(dtoList, condition);
         }
 
-        // 필터링 후 개수가 줄어들 수 있으므로 Page 객체 재생성 (TotalCount 부정확 주의)
-        // *주의*: 메모리 필터링이 들어가면 페이징 처리가 꼬일 수 있음.
-        // 완벽한 해결을 위해서는 Manage 서버의 브랜드 정보를 동기화하거나
-        // 검색 전용 인덱스(Elasticsearch 등)를 도입해야 함.
-        // 현재는 '조회된 페이지 내에서 필터링' 하는 방식으로 동작함.
-        return new PageImpl<>(dtoList, pageable, salePage.getTotalElements());
+        if (needsMemoryFiltering || needsGlobalDistanceSort) {
+            return pageInMemory(dtoList, pageable);
+        }
+        // DB 페이지네이션이 이미 적용된 경우에는 추가 필터가 없으므로 전체 DB 개수를 사용한다.
+        return new PageImpl<>(dtoList, pageable, dbTotalElements);
+    }
+
+    private boolean hasMemoryFilters(SaleSearchCondition condition) {
+        return (condition.getKeyword() != null && !condition.getKeyword().isBlank())
+                || (condition.getBrand() != null && !condition.getBrand().isBlank())
+                || (condition.getCategory() != null && condition.getCategory() != SaleCategory.ALL);
+    }
+
+    private Page<SaleListResponseDto> pageInMemory(List<SaleListResponseDto> results, Pageable pageable) {
+        long total = results.size();
+        long start = pageable.getOffset();
+        if (start >= total) {
+            return new PageImpl<>(Collections.emptyList(), pageable, total);
+        }
+        int fromIndex = (int) start;
+        int toIndex = (int) Math.min(start + pageable.getPageSize(), total);
+        return new PageImpl<>(results.subList(fromIndex, toIndex), pageable, total);
+    }
+
+    private boolean hasValidCoordinates(SaleSearchCondition condition) {
+        Double latitude = condition.getLatitude();
+        Double longitude = condition.getLongitude();
+        return latitude != null && longitude != null
+                && Double.isFinite(latitude) && Double.isFinite(longitude)
+                && latitude >= -90 && latitude <= 90
+                && longitude >= -180 && longitude <= 180;
     }
 
     /**
@@ -197,7 +237,7 @@ public class SaleService {
     private List<SaleListResponseDto> applyDistanceSorting(List<SaleListResponseDto> list,
             SaleSearchCondition condition) {
         Map<String, Double> brandDistanceMap = Collections.emptyMap();
-        if (condition.getLatitude() != null && condition.getLongitude() != null) {
+        if (hasValidCoordinates(condition)) {
             brandDistanceMap = getBrandMinDistances(condition.getLatitude(), condition.getLongitude());
         }
 
